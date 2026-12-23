@@ -1,0 +1,8 @@
+{
+  "appId": "com.majarati.almihani",
+  "appName": "مجرتي المهني",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

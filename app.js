@@ -46,7 +46,10 @@ let examTimerInt = null;
 let focusTimerInt = null;
 let focusRemaining = 1800;
 
-const localDB = JSON.parse(localStorage.getItem('majarati_full_db') || 'null') || {
+const localDB = (() => {
+  try { return JSON.parse(localStorage.getItem('majarati_full_db') || 'null') || null; }
+  catch (_) { return null; }
+})() || {
   questions: DEFAULT_QUESTIONS,
   schedule: [{ subject: 'مراجعة علوم الكهرباء', time: '16:00' }],
   attempts: [],
@@ -60,6 +63,14 @@ const localDB = JSON.parse(localStorage.getItem('majarati_full_db') || 'null') |
   role: 'student',
   devView: false
 };
+localDB.questions = Array.isArray(localDB.questions) ? localDB.questions : DEFAULT_QUESTIONS.slice();
+localDB.schedule = Array.isArray(localDB.schedule) ? localDB.schedule : [];
+localDB.attempts = Array.isArray(localDB.attempts) ? localDB.attempts : [];
+localDB.ledger = Array.isArray(localDB.ledger) ? localDB.ledger : [];
+localDB.auditLogs = Array.isArray(localDB.auditLogs) ? localDB.auditLogs : [];
+localDB.ownedItems = Array.isArray(localDB.ownedItems) ? localDB.ownedItems : [];
+localDB.world = localDB.world && typeof localDB.world === 'object' ? localDB.world : { planet: 1, farm: 1, house: 1 };
+localDB.world = { planet: 1, farm: 1, house: 1, ...localDB.world };
 
 function persistLocal() {
   localStorage.setItem('majarati_full_db', JSON.stringify(localDB));
@@ -77,55 +88,79 @@ async function handleAuthSubmit() {
   const password = document.getElementById('authPass').value;
   const msgEl = document.getElementById('authMsg');
   msgEl.textContent = '';
+  msgEl.className = 'bad';
 
   if (!email || !password) {
     msgEl.textContent = 'يرجى إدخال البريد الإلكتروني وكلمة المرور.';
     return;
   }
-
   if (!sb) {
-    msgEl.textContent = 'مفاتيح Supabase غير مضافة في config.js بعد — استخدم الدخول التجريبي أو أضف المفاتيح.';
+    msgEl.textContent = 'تعذر الاتصال بخدمة الحسابات. تحقق من تحميل مكتبة Supabase وإعدادات config.js.';
     return;
   }
 
-  if (authMode === 'signup') {
-    const name = document.getElementById('authName').value.trim() || 'طالب جديد';
-    const dept = document.getElementById('authDept').value;
-    const { data, error } = await sb.auth.signUp({
-      email,
-      password,
-      options: { data: { display_name: name, department: dept } }
-    });
-    if (error) { msgEl.textContent = error.message; return; }
-    if (data.session && data.user) {
-      msgEl.className = 'ok';
-      msgEl.textContent = 'تم إنشاء الحساب والدخول بنجاح.';
-      await loadProfileFromSupabase(data.user);
+  const submitButton = document.querySelector('#authScreen button.primary');
+  if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'جارٍ التحقق...'; }
+  try {
+    if (authMode === 'signup') {
+      const name = document.getElementById('authName').value.trim() || 'طالب جديد';
+      const dept = document.getElementById('authDept').value;
+      const { data, error } = await sb.auth.signUp({
+        email,
+        password,
+        options: { data: { display_name: name, department: dept } }
+      });
+      if (error) throw error;
+      if (data.session && data.user) {
+        msgEl.className = 'ok';
+        msgEl.textContent = 'تم إنشاء الحساب والدخول بنجاح.';
+        await loadProfileFromSupabase(data.user);
+      } else {
+        msgEl.className = 'ok';
+        msgEl.textContent = 'تم إنشاء الحساب. إذا كان تأكيد البريد مفعّلاً، افتح رسالة التأكيد ثم سجّل الدخول.';
+      }
     } else {
-      msgEl.className = 'ok';
-      msgEl.textContent = 'تم إنشاء الحساب. يمكنك الآن تسجيل الدخول مباشرة.';
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      if (!data?.user) throw new Error('لم يرجع الخادم بيانات الحساب. حاول مرة أخرى.');
+      await loadProfileFromSupabase(data.user);
     }
-  } else {
-    const { data, error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) { msgEl.textContent = error.message; return; }
-    await loadProfileFromSupabase(data.user);
+  } catch (error) {
+    const raw = String(error?.message || 'حدث خطأ غير معروف');
+    const friendly = raw.toLowerCase().includes('invalid login credentials')
+      ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة، أو أن الحساب غير مسجّل.'
+      : raw.toLowerCase().includes('email not confirmed')
+        ? 'يجب تأكيد البريد الإلكتروني من الرسالة المرسلة إليك أولاً.'
+        : raw.toLowerCase().includes('failed to fetch')
+          ? 'تعذر الوصول إلى Supabase. تحقق من الإنترنت ورابط المشروع ومفتاح النشر في config.js.'
+          : raw;
+    msgEl.textContent = friendly;
+  } finally {
+    if (submitButton) { submitButton.disabled = false; submitButton.textContent = 'دخول إلى المنصة'; }
   }
 }
 
 async function loadProfileFromSupabase(user) {
   currentUser = user;
-  const { data: profile } = await sb.from('profiles').select('*').eq('id', user.id).single();
-  if (profile) {
-    localDB.name = profile.display_name;
-    localDB.role = profile.role; // 'owner' أو 'student' من الخادم فقط
-    localDB.stars = Number(profile.stars_balance || 0);
+  const { data: profile, error } = await sb.from('profiles')
+    .select('display_name,role,department,stars_balance')
+    .eq('id', user.id).maybeSingle();
+  if (error || !profile) {
+    const msg = document.getElementById('authMsg');
+    if (msg) msg.textContent = error ? `تعذر تحميل ملف الحساب: ${error.message}` : 'الحساب موجود لكن ملف الطالب غير موجود. راجع إعداد قاعدة البيانات.';
+    return;
   }
+  localDB.name = profile.display_name || 'طالب مجرتي';
+  localDB.role = profile.role === 'owner' ? 'owner' : 'student';
+  localDB.dept = profile.department || localDB.dept;
+  localDB.stars = Number(profile.stars_balance || 0);
+  persistLocal();
   enterApp();
 }
 
 function enterDemoMode() {
   currentUser = { id: 'demo-user' };
-  localDB.role = 'owner'; // لتجربة التبديل بين وضع الطالب والمطور محلياً
+  localDB.role = 'student'; // الوضع التجريبي لا يمنح صلاحيات المطور
   enterApp();
 }
 
@@ -412,7 +447,7 @@ function devGrantStars() {
 /* ===== إضافات الإصدار المطوّر ===== */
 let enhancedFocus = {
   sessionId: null, active: false, paused: false, phase: 'study',
-  breakRemaining: 300, plannedMinutes: 30, studiedSeconds: 0,
+  breakRemaining: 300, plannedMinutes: 30, studiedSeconds: 0, studyBlockSeconds: 0,
   rewardRate: 10, cancelFee: 2, finished: false
 };
 let giftSearchTimer = null;
@@ -467,7 +502,279 @@ function resetFocusTimer(){
   const pause=document.getElementById('focusPauseBtn'); if(pause) pause.textContent='إيقاف مؤقت';
 }
 function updateFocusText(){
-  const sec=enhancedFocus.phase==='break'?enhancedFocus.breakRemaining:focusRemaining;
-  const m=String(Math.floor(Math.max(0,sec)/60)).padStart(2,'0');
-  const s=String(Math.max(0,sec)%60).padStart(2,'0');
-  const display=document.getElementById('focusTimerD
+  const sec = enhancedFocus.phase === 'break' ? enhancedFocus.breakRemaining : focusRemaining;
+  const m = String(Math.floor(Math.max(0, sec) / 60)).padStart(2, '0');
+  const ss = String(Math.max(0, sec) % 60).padStart(2, '0');
+  const display = document.getElementById('focusTimerDisplay');
+  if (display) display.textContent = `${m}:${ss}`;
+}
+
+function setFocusStatus(message) {
+  const el = document.getElementById('focusPhaseLabel');
+  if (el) el.textContent = message;
+}
+
+async function startFocusTimer() {
+  if (enhancedFocus.active && !enhancedFocus.paused) return;
+  if (enhancedFocus.finished) resetFocusTimer();
+  if (!enhancedFocus.sessionId && sb && currentUser && currentUser.id !== 'demo-user') {
+    const { data, error } = await sb.rpc('focus_start_session', {
+      p_planned_minutes: enhancedFocus.plannedMinutes
+    });
+    if (error) { alert(`تعذر بدء جلسة التركيز: ${error.message}`); return; }
+    enhancedFocus.sessionId = data;
+  }
+  enhancedFocus.active = true;
+  enhancedFocus.paused = false;
+  setFocusStatus(enhancedFocus.phase === 'break' ? 'استراحة قصيرة — خذ نفساً وارجع' : 'جلسة التركيز جارية');
+  const pauseBtn = document.getElementById('focusPauseBtn');
+  if (pauseBtn) pauseBtn.textContent = 'إيقاف مؤقت';
+  clearInterval(focusTimerInt);
+  focusTimerInt = setInterval(async () => {
+    if (enhancedFocus.phase === 'break') {
+      enhancedFocus.breakRemaining = Math.max(0, enhancedFocus.breakRemaining - 1);
+      if (enhancedFocus.breakRemaining === 0) {
+        enhancedFocus.phase = 'study';
+        enhancedFocus.breakRemaining = 300;
+        setFocusStatus('انتهت الاستراحة — نكمل الدراسة');
+      }
+    } else {
+      focusRemaining = Math.max(0, focusRemaining - 1);
+      enhancedFocus.studiedSeconds += 1;
+      enhancedFocus.studyBlockSeconds += 1;
+    }
+    updateFocusText();
+    if (focusRemaining === 0 && enhancedFocus.phase === 'study') {
+      clearInterval(focusTimerInt);
+      await finishFocusSession();
+    } else if (enhancedFocus.phase === 'study' && enhancedFocus.studyBlockSeconds >= 25 * 60) {
+      enhancedFocus.phase = 'break';
+      enhancedFocus.breakRemaining = 5 * 60;
+      enhancedFocus.studyBlockSeconds = 0;
+      setFocusStatus('استراحة خمس دقائق — بعدها نكمل');
+    }
+  }, 1000);
+}
+
+function pauseFocusSession() {
+  if (!enhancedFocus.active) return;
+  if (enhancedFocus.paused) {
+    startFocusTimer();
+    return;
+  }
+  clearInterval(focusTimerInt);
+  enhancedFocus.paused = true;
+  setFocusStatus('الجلسة متوقفة مؤقتاً');
+  const pauseBtn = document.getElementById('focusPauseBtn');
+  if (pauseBtn) pauseBtn.textContent = 'متابعة';
+}
+
+async function finishFocusSession() {
+  clearInterval(focusTimerInt);
+  enhancedFocus.active = false;
+  enhancedFocus.finished = true;
+  let reward = 0;
+  if (sb && currentUser && currentUser.id !== 'demo-user' && enhancedFocus.sessionId) {
+    const { data, error } = await sb.rpc('focus_complete_session', {
+      p_session_id: enhancedFocus.sessionId,
+      p_studied_seconds: enhancedFocus.studiedSeconds
+    });
+    if (error) {
+      setFocusStatus(`اكتمل الوقت، لكن تعذّر تسجيل المكافأة: ${error.message}`);
+    } else {
+      reward = Number(data || 0);
+      await refreshProfileBalance();
+      setFocusStatus(`أحسنت! اكتملت الجلسة وحصلت على ${reward} ★`);
+    }
+  } else {
+    reward = Math.max(1, Math.floor(enhancedFocus.studiedSeconds / 3600 * enhancedFocus.rewardRate));
+    if (localDB.role !== 'owner') recordStars(reward, 'إكمال جلسة تركيز دراسية');
+    setFocusStatus(`أحسنت! اكتملت الجلسة — ${reward} ★`);
+  }
+  enhancedFocus.sessionId = null;
+  const pauseBtn = document.getElementById('focusPauseBtn');
+  if (pauseBtn) pauseBtn.textContent = 'إيقاف مؤقت';
+}
+
+async function cancelFocusSession() {
+  if (!enhancedFocus.active && !enhancedFocus.paused) return;
+  if (!confirm('هل تريد إلغاء جلسة التركيز؟ قد تُخصم رسوم الإلغاء المحددة.')) return;
+  clearInterval(focusTimerInt);
+  let fee = 0;
+  if (sb && currentUser && currentUser.id !== 'demo-user' && enhancedFocus.sessionId) {
+    const { data, error } = await sb.rpc('focus_cancel_session', { p_session_id: enhancedFocus.sessionId });
+    if (error) { alert(`تعذر إلغاء الجلسة: ${error.message}`); return; }
+    fee = Number(data || 0);
+    await refreshProfileBalance();
+  } else if (localDB.role !== 'owner') {
+    fee = Math.min(localDB.stars, enhancedFocus.cancelFee);
+    if (fee) recordStars(-fee, 'إلغاء جلسة تركيز');
+  }
+  enhancedFocus.active = false;
+  enhancedFocus.paused = false;
+  enhancedFocus.sessionId = null;
+  enhancedFocus.finished = true;
+  setFocusStatus(`تم إلغاء الجلسة${fee ? ` وخصم ${fee} ★` : ''}`);
+  resetFocusTimer();
+}
+
+function resetFocusTimer() {
+  if (enhancedFocus.active && !enhancedFocus.paused) return;
+  clearInterval(focusTimerInt);
+  const selector = document.getElementById('focusDuration');
+  const mins = Math.max(1, Math.min(360, Number(selector?.value || 30)));
+  focusRemaining = mins * 60;
+  enhancedFocus.plannedMinutes = mins;
+  enhancedFocus.phase = 'study';
+  enhancedFocus.breakRemaining = 300;
+  enhancedFocus.studiedSeconds = 0;
+  enhancedFocus.studyBlockSeconds = 0;
+  enhancedFocus.paused = false;
+  enhancedFocus.active = false;
+  enhancedFocus.finished = false;
+  enhancedFocus.sessionId = null;
+  updateFocusText();
+  setFocusStatus('جاهز للدراسة · اختر المدة ثم اضغط بدء');
+  const pauseBtn = document.getElementById('focusPauseBtn');
+  if (pauseBtn) pauseBtn.textContent = 'إيقاف مؤقت';
+}
+
+async function refreshProfileBalance() {
+  if (!sb || !currentUser || currentUser.id === 'demo-user') return;
+  const { data, error } = await sb.from('profiles').select('display_name,role,department,stars_balance').eq('id', currentUser.id).maybeSingle();
+  if (error || !data) return;
+  localDB.name = data.display_name || localDB.name;
+  localDB.role = data.role || 'student';
+  localDB.dept = data.department || localDB.dept;
+  localDB.stars = Number(data.stars_balance || 0);
+  persistLocal();
+  renderAll();
+}
+
+async function buyFocusStoreItem(id) {
+  const item = FOCUS_STORE_ITEMS.find(x => x.id === id);
+  if (!item) return;
+  if ((localDB.ownedItems || []).includes(id)) return alert('هذا التصميم مملوك مسبقاً.');
+  if (sb && currentUser && currentUser.id !== 'demo-user') {
+    const { data, error } = await sb.rpc('purchase_focus_item', { p_item_id: id });
+    if (error) return alert(`تعذر إتمام الشراء: ${error.message}`);
+    localDB.ownedItems = [...new Set([...(localDB.ownedItems || []), id])];
+    await refreshProfileBalance();
+    renderAll();
+    return alert(item.cost ? 'تم شراء التصميم بنجاح.' : 'تمت إضافة التصميم المجاني.');
+  }
+  if (localDB.stars < item.cost) return alert('رصيد النجوم غير كافٍ.');
+  localDB.ownedItems = [...new Set([...(localDB.ownedItems || []), id])];
+  if (item.cost) recordStars(-item.cost, `شراء تصميم تركيز: ${item.name}`);
+  else { persistLocal(); renderAll(); }
+}
+
+function showStudyDua(kind) {
+  const duas = {
+    before: 'اللهم افتح عليّ أبواب رحمتك، ويسّر لي فهم العلم والعمل به.',
+    memory: 'اللهم ارزقني فهماً ثابتاً وعلماً نافعاً وذاكرةً حاضرة.',
+    after: 'الحمد لله على ما تعلمت، اللهم انفعني بما علمتني وزدني علماً.',
+    exam: 'اللهم يسّر لي أمري، واشرح صدري، ووفّقني للإجابة الصائبة.'
+  };
+  const el = document.getElementById('studyDuaText');
+  if (el) el.textContent = duas[kind] || duas.before;
+}
+
+let recitationObjectUrls = [];
+function loadRecitationFiles(evt) {
+  const files = Array.from(evt.target.files || []).filter(f => f.type.startsWith('audio/'));
+  const select = document.getElementById('recitationSelect');
+  const player = document.getElementById('recitationPlayer');
+  if (!select || !player) return;
+  recitationObjectUrls.forEach(URL.revokeObjectURL);
+  recitationObjectUrls = files.map(file => URL.createObjectURL(file));
+  select.innerHTML = files.length
+    ? files.map((file, i) => `<option value="${i}">${file.name.replace(/[<>]/g, '')}</option>`).join('')
+    : '<option value="">لم تتم إضافة ملفات بعد</option>';
+  if (files.length) player.src = recitationObjectUrls[0];
+  else { player.pause(); player.removeAttribute('src'); player.load(); }
+}
+function playRecitation() {
+  const select = document.getElementById('recitationSelect');
+  const player = document.getElementById('recitationPlayer');
+  const url = recitationObjectUrls[Number(select?.value || 0)];
+  if (!url || !player) return alert('أضف ملف تلاوة صوتية أولاً.');
+  if (player.src !== url) player.src = url;
+  player.play().catch(() => alert('تعذر تشغيل الملف الصوتي.'));
+}
+function pauseRecitation() {
+  document.getElementById('recitationPlayer')?.pause();
+}
+
+async function searchGiftStudents() {
+  const query = document.getElementById('giftStudentSearch')?.value.trim() || '';
+  const results = document.getElementById('giftStudentResults');
+  if (!results) return;
+  clearTimeout(giftSearchTimer);
+  selectedGiftStudent = null;
+  if (query.length < 2) { results.innerHTML = ''; return; }
+  giftSearchTimer = setTimeout(async () => {
+    if (!sb || !enhancedIsOwner()) {
+      results.textContent = 'البحث عن الطلاب يتطلب الدخول بحساب المطور المتصل.';
+      return;
+    }
+    const { data, error } = await sb.from('profiles').select('id,display_name,department').eq('role', 'student').ilike('display_name', `%${query}%`).limit(8);
+    if (error) { results.textContent = `تعذر البحث: ${error.message}`; return; }
+    if (!data?.length) { results.textContent = 'لم يتم العثور على طالب بهذا الاسم.'; return; }
+    results.innerHTML = data.map(student => `<button type="button" class="gift-result" data-student-id="${student.id}"><span>${String(student.display_name || 'طالب').replace(/[<>]/g, '')}<small>${String(student.department || '').replace(/[<>]/g, '')}</small></span><span>اختيار</span></button>`).join('');
+    results.querySelectorAll('[data-student-id]').forEach(button => button.addEventListener('click', () => {
+      selectedGiftStudent = data.find(student => student.id === button.dataset.studentId) || null;
+      results.querySelectorAll('[data-student-id]').forEach(b => b.classList.remove('active'));
+      button.classList.add('active');
+      const status = document.getElementById('giftStatus');
+      if (status) status.textContent = `تم اختيار: ${selectedGiftStudent?.display_name || ''}`;
+    }));
+  }, 300);
+}
+
+async function giftStarsToStudent() {
+  const status = document.getElementById('giftStatus');
+  if (!enhancedIsOwner() || !sb) { if (status) status.textContent = 'هذه الخاصية متاحة لحساب المطور المتصل فقط.'; return; }
+  if (!selectedGiftStudent) { if (status) status.textContent = 'ابحث عن طالب واختره أولاً.'; return; }
+  const amount = Math.floor(Number(document.getElementById('giftStarsAmount')?.value || 0));
+  if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) { if (status) status.textContent = 'أدخل عدداً صحيحاً بين 1 و1,000,000.'; return; }
+  const { error } = await sb.rpc('gift_stars_to_student', {
+    p_student_id: selectedGiftStudent.id, p_amount: amount, p_reason: 'هدية من المطور'
+  });
+  if (error) { if (status) status.textContent = `فشل إرسال الهدية: ${error.message}`; return; }
+  if (status) status.textContent = `تم إرسال ${amount} ★ إلى ${selectedGiftStudent.display_name}.`;
+  selectedGiftStudent = null;
+  document.getElementById('giftStudentSearch').value = '';
+  document.getElementById('giftStudentResults').innerHTML = '';
+}
+
+async function saveFocusRewardSettings() {
+  if (!enhancedIsOwner() || !sb) return alert('هذه الخاصية متاحة لحساب المطور المتصل فقط.');
+  const rate = Math.floor(Number(document.getElementById('focusStarsPerHour').value));
+  const fee = Math.floor(Number(document.getElementById('focusCancelFee').value));
+  if (rate < 1 || rate > 100 || fee < 0 || fee > 20) return alert('تحقق من القيم: المكافأة 1–100 ورسوم الإلغاء 0–20.');
+  const { error } = await sb.rpc('update_focus_settings', { p_stars_per_hour: rate, p_cancel_fee: fee });
+  if (error) return alert(`تعذر حفظ الإعدادات: ${error.message}`);
+  enhancedFocus.rewardRate = rate;
+  enhancedFocus.cancelFee = fee;
+  alert('تم حفظ إعدادات المكافآت.');
+}
+
+// استعادة جلسة Supabase عند فتح الصفحة، حتى لا يضطر المستخدم لتسجيل الدخول كل مرة.
+async function restoreAuthSession() {
+  if (!sb) return;
+  try {
+    const { data, error } = await sb.auth.getSession();
+    if (error) throw error;
+    if (data?.session?.user) await loadProfileFromSupabase(data.session.user);
+  } catch (error) {
+    const msg = document.getElementById('authMsg');
+    if (msg) msg.textContent = `تعذر استعادة الجلسة: ${error.message}`;
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', restoreAuthSession, { once: true });
+} else {
+  restoreAuthSession();
+}
