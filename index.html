@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#070913" />
+  <title>مجرتي المهني | MAJARATI AL-MIHANI</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- شاشة الدخول / التسجيل -->
+  <div id="authScreen" class="auth-overlay">
+    <div class="auth-card">
+      <div class="logo-badge">★ مجرتي المهني</div>
+      <h1>تعلم .. اجتهد .. حقق حلمك</h1>
+      <p class="muted">منصة تعليمية متكاملة لطلاب السادس المهني</p>
+
+      <div class="tabs-mini">
+        <button id="btnTabLogin" class="active" onclick="switchAuthTab('login')">تسجيل الدخول</button>
+        <button id="btnTabSignup" onclick="switchAuthTab('signup')">حساب جديد</button>
+      </div>
+
+      <div id="signupExtra" class="hidden">
+        <label>الاسم الكامل</label>
+        <input id="authName" type="text" placeholder="مثال: علي يحيى" />
+        <label>القسم المهني</label>
+        <select id="authDept">
+          <option value="الكهرباء">الكهرباء</option>
+          <option value="التبريد والتكييف">التبريد والتكييف</option>
+          <option value="الصناعة والميكانيك">الصناعة والميكانيك</option>
+          <option value="الحاسبات">الحاسبات</option>
+        </select>
+      </div>
+
+      <label>البريد الإلكتروني</label>
+      <input id="authEmail" type="email" placeholder="example@email.com" dir="ltr" />
+
+      <label>كلمة المرور</label>
+      <input id="authPass" type="password" placeholder="••••••••" dir="ltr" />
+
+      <button class="primary" style="margin-top:14px;" onclick="handleAuthSubmit()">دخول إلى المنصة</button>
+      <button class="ghost" style="margin-top:8px;" onclick="enterDemoMode()">دخول تجريبي سريع (بدون خادم)</button>
+      <p id="authMsg" class="bad" style="font-size:0.82rem; margin-top:8px;"></p>
+    </div>
+  </div>
+
+  <!-- التطبيق الرئيسي -->
+  <div id="appShell" class="hidden">
+    <header>
+      <div class="brand">
+        <h1>مجرتي المهني</h1>
+        <small id="headerSub">تعلم .. اجتهد .. حقق حلمك</small>
+      </div>
+      <div class="header-actions">
+        <span class="pill" id="starsBadge">★ 0</span>
+        <button id="modeToggleBtn" class="ghost hidden" onclick="toggleDevMode()">وضع المطور</button>
+        <button class="ghost" onclick="logoutUser()">خروج</button>
+      </div>
+    </header>
+
+    <main>
+      <!-- 1. الرئيسية والمواد -->
+      <section id="tab-home" class="card">
+        <div class="section-head">
+          <h2>المواد الدراسية المقررة</h2>
+          <span class="badge-dept" id="currentDeptBadge">الكهرباء</span>
+        </div>
+        <div class="grid-2">
+          <div>
+            <label>تغيير القسم المهني</label>
+            <select id="deptSelect" onchange="changeDepartment(this.value)"></select>
+          </div>
+          <div>
+            <label>ملخص التقدم</label>
+            <div class="stat-box" id="progressSummary">الامتحانات المنجزة: 0 | الجلسات: 0</div>
+          </div>
+        </div>
+
+        <h3 class="sub-title">المواد المشتركة</h3>
+        <div id="commonSubjectsGrid" class="cards-grid"></div>
+
+        <h3 class="sub-title">المواد التخصصية للقسم</h3>
+        <div id="specSubjectsGrid" class="cards-grid"></div>
+      </section>
+
+      <!-- 2. الامتحانات وبنوك الأسئلة -->
+      <section id="tab-exam" class="card hidden">
+        <div class="section-head">
+          <h2>الامتحانات وبنوك الأسئلة</h2>
+          <span class="muted" id="bankCountBadge">0 سؤال</span>
+        </div>
+
+        <div class="grid-3">
+          <div>
+            <label>المادة</label>
+            <select id="examSubjectSelect"></select>
+          </div>
+          <div>
+            <label>عدد الأسئلة</label>
+            <select id="examCountSelect">
+              <option value="2">2 أسئلة</option>
+              <option value="5" selected>5 أسئلة</option>
+              <option value="10">10 أسئلة</option>
+            </select>
+          </div>
+          <div style="display:flex; align-items:end;">
+            <button class="primary" onclick="startGeneratedExam()">بدء الاختبار</button>
+          </div>
+        </div>
+
+        <div id="activeExamBox" class="hidden" style="margin-top:16px;">
+          <div class="exam-bar">
+            <span id="examTitleText">اختبار</span>
+            <span class="pill" id="examTimerText">05:00</span>
+          </div>
+          <div id="examQuestionsList"></div>
+          <button class="primary" style="margin-top:12px;" onclick="submitExam()">تسليم الإجابات وتصحيحها</button>
+        </div>
+
+        <div id="examResultBox" style="margin-top:14px;"></div>
+
+        <h3 class="sub-title">سجل المحاولات السابقة</h3>
+        <div id="attemptsHistory"></div>
+      </section>
+
+      <!-- 3. التركيز والمحاضرات والجدول -->
+      <section id="tab-focus" class="card hidden">
+        <h2>جلسات التركيز والمحاضرات</h2>
+        <div class="grid-2">
+          <div class="inner-card">
+            <h3>مؤقت التركيز</h3>
+            <label>مدة الجلسة</label>
+            <select id="focusDuration" onchange="resetFocusTimer()">
+              <option value="25">25 دقيقة</option>
+              <option value="30" selected>30 دقيقة</option>
+              <option value="60">60 دقيقة</option>
+            </select>
+            <div class="timer-display" id="focusTimerDisplay">30:00</div>
+            <div class="grid-2">
+              <button class="primary" onclick="startFocusTimer()">بدء</button>
+              <button onclick="resetFocusTimer()">إعادة</button>
+            </div>
+            <div class="focus-enhanced-controls">
+              <div class="focus-phase" id="focusPhaseLabel">جاهز للدراسة · 25 دقيقة دراسة / 5 دقائق استراحة</div>
+              <div class="grid-2">
+                <button class="primary" onclick="pauseFocusSession()" id="focusPauseBtn">إيقاف مؤقت</button>
+                <button class="ghost" onclick="cancelFocusSession()">إلغاء الجلسة (خصم 2 ★)</button>
+              </div>
+              <p class="muted focus-note">تُمنح النجوم بعد إكمال وقت الدراسة الفعلي. الاستراحة لا تُحتسب من وقت الدراسة.</p>
+            </div>
+          </div>
+
+          <div class="inner-card">
+            <h3>المحاضرات والروابط التعليمية</h3>
+            <div id="lecturesList"></div>
+          </div>
+        </div>
+
+        <div class="focus-store-card" style="margin-top:16px;">
+          <div class="world-scene-heading"><span>متجر عوالم التركيز</span><span class="pill">معاينة قبل الشراء</span></div>
+          <div id="focusStoreGrid" class="focus-store-grid"></div>
+        </div>
+
+        <div class="inner-card" style="margin-top:14px;">
+          <h3>الأدعية حسب مرحلة الدراسة</h3>
+          <div class="grid-2">
+            <button class="ghost" onclick="showStudyDua('before')">دعاء قبل الدراسة</button>
+            <button class="ghost" onclick="showStudyDua('memory')">دعاء الحفظ والفهم</button>
+            <button class="ghost" onclick="showStudyDua('after')">دعاء بعد الدراسة</button>
+            <button class="ghost" onclick="showStudyDua('exam')">دعاء قبل دخول الامتحان</button>
+          </div>
+          <div id="studyDuaText" class="dua-display" aria-live="polite">اختر الدعاء المناسب للمرحلة التي وصلت إليها.</div>
+          <p class="muted" style="font-size:.76rem">النصوص هنا دعوات عامة غير منسوبة إلى مصدر أو معصوم بعينه.</p>
+        </div>
+
+        <div class="inner-card" style="margin-top:12px;">
+          <h3>تلاواتك الصوتية</h3>
+          <label for="recitationFiles">إضافة تلاوة من ملفات الهاتف</label>
+          <input id="recitationFiles" type="file" accept="audio/*" multiple onchange="loadRecitationFiles(event)" />
+          <select id="recitationSelect" aria-label="اختيار التلاوة"><option value="">لم تتم إضافة ملفات بعد</option></select>
+          <div class="grid-2" style="margin-top:8px">
+            <button class="primary" onclick="playRecitation()">تشغيل</button>
+            <button onclick="pauseRecitation()">إيقاف مؤقت</button>
+          </div>
+          <audio id="recitationPlayer" controls loop style="width:100%;margin-top:10px"></audio>
+          <p class="muted" style="font-size:.76rem">الملفات تُشغّل من جهازك ولا تُرفع إلى المنصة.</p>
+        </div>
+
+        <h3 class="sub-title">الجدول الدراسي والتنبيهات</h3>
+        <div class="grid-3">
+          <input id="schedSubject" placeholder="اسم المادة أو الامتحان" />
+          <input id="schedTime" type="time" value="16:00" />
+          <button class="primary" onclick="addScheduleItem()">إضافة للجدول</button>
+        </div>
+        <div id="scheduleList" style="margin-top:10px;"></div>
+      </section>
+
+      <!-- 4. العالم التفاعلي والمتجر -->
+      <section id="tab-world" class="card hidden">
+        <div class="section-head">
+          <h2>العالم التفاعلي والمتجر</h2>
+          <span class="muted">طوّر كوكبك ومزرعتك وبيتك بالنجوم</span>
+        </div>
+
+        <div class="world-showcase world-showcase-single">
+          <div class="world-scene-card">
+            <div class="world-scene-heading"><span>العالم الشخصي ثلاثي الأبعاد</span><span class="pill">يتطور مع إنجازك</span></div>
+            <div class="world-scene" id="worldScene">
+              <div class="scene-stars"></div>
+              <div class="scene-planet" id="scenePlanet"><span></span></div>
+              <div class="scene-orbit"></div>
+              <div class="scene-ground"></div>
+              <div class="scene-house"><i></i><b></b><em></em></div>
+              <div class="scene-tree tree-one"></div><div class="scene-tree tree-two"></div>
+            </div>
+            <p class="muted">الكوكب والبيت والحديقة تتطور حسب مستويات الطالب ومشترياته.</p>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="world-card">
+            <div class="world-icon">🪐</div>
+            <h3>الكوكب الشخصي</h3>
+            <p id="planetDesc">المستوى 1 — نواة الكوكب</p>
+            <button class="primary" onclick="upgradeWorld('planet', 40)">تطوير الكوكب (40 ★)</button>
+          </div>
+
+          <div class="world-card">
+            <div class="world-icon">🌱</div>
+            <h3>المزرعة</h3>
+            <p id="farmDesc">المستوى 1 — أرض ابتدائية</p>
+            <button class="primary" onclick="upgradeWorld('farm', 35)">توسيع المزرعة (35 ★)</button>
+          </div>
+
+          <div class="world-card">
+            <div class="world-icon">🏠</div>
+            <h3>البيت</h3>
+            <p id="houseDesc">المستوى 1 — بيت أساسي</p>
+            <button class="primary" onclick="upgradeWorld('house', 50)">تطوير البيت (50 ★)</button>
+          </div>
+        </div>
+
+        <h3 class="sub-title">متاجر العالم المستقلة</h3>
+        <div class="inner-card"><h3>🪐 متجر الكوكب</h3><p class="muted">مظاهر وتطويرات خاصة بالكوكب.</p><div id="planetShopGrid" class="cards-grid"></div></div>
+        <div class="inner-card" style="margin-top:10px"><h3>🏠 متجر البيت والأثاث</h3><p class="muted">أثاث وديكورات لتخصيص البيت.</p><div id="houseShopGrid" class="cards-grid"></div></div>
+        <div class="inner-card" style="margin-top:10px"><h3>🌳 متجر المزرعة والحديقة</h3><p class="muted">أشجار ومحاصيل ومرافق للحديقة.</p><div id="farmShopGrid" class="cards-grid"></div></div>
+        <h3 class="sub-title">المتجر والمكافآت العامة</h3>
+        <div id="shopGrid" class="cards-grid"></div>
+      </section>
+
+      <!-- 5. المتصدرون والسجل ولوحة المطور -->
+      <section id="tab-social" class="card hidden">
+        <h2>لوحة المتصدرين وسجل النجوم</h2>
+        <div id="leaderboardList"></div>
+
+        <h3 class="sub-title">سجل حركات النجوم</h3>
+        <div id="starLedgerList"></div>
+
+        <!-- لوحة تحكم المطور (تظهر للمالك فقط) -->
+        <div id="developerPanel" class="dev-panel hidden">
+          <div class="section-head">
+            <h3>لوحة تحكم المطور (المالك)</h3>
+            <span class="pill">صلاحيات كاملة</span>
+          </div>
+
+          <div class="inner-card developer-gift-card" style="margin-bottom:12px;">
+            <h4>إهداء النجوم لطالب</h4>
+            <p class="muted">البحث والنتائج وسجل الإهداءات تظهر للمطور فقط.</p>
+            <div class="grid-2">
+              <input id="giftStudentSearch" type="search" placeholder="اكتب الاسم الثلاثي للطالب" oninput="searchGiftStudents()" />
+              <input id="giftStarsAmount" type="number" min="1" step="1" value="20" placeholder="عدد النجوم" />
+            </div>
+            <div id="giftStudentResults" class="gift-results" aria-live="polite"></div>
+            <div id="giftStatus" class="muted" role="status"></div><button class="primary" onclick="giftStarsToStudent()">إرسال الهدية</button>
+          </div>
+
+          <div class="inner-card" style="margin-bottom:12px;">
+            <h4>إعداد مكافآت التركيز</h4>
+            <p class="muted">المكافأة الافتراضية 10 نجوم لكل ساعة دراسة فعلية مكتملة.</p>
+            <div class="grid-2">
+              <label>نجوم كل ساعة<input id="focusStarsPerHour" type="number" min="1" max="100" value="10" /></label>
+              <label>خصم الإلغاء<input id="focusCancelFee" type="number" min="0" max="20" value="2" /></label>
+            </div>
+            <button class="primary" onclick="saveFocusRewardSettings()">حفظ إعدادات المكافآت</button>
+          </div>
+
+          <div class="inner-card" style="margin-bottom:12px;">
+            <h4>1. إضافة سؤال جديد لبنك الأسئلة</h4>
+            <div class="grid-2">
+              <select id="devQSubject"></select>
+              <input id="devQText" placeholder="نص السؤال الأصلي كما في المصدر" />
+            </div>
+            <div class="grid-2" style="margin-top:8px;">
+              <input id="devOpt0" placeholder="الخيار الأول" />
+              <input id="devOpt1" placeholder="الخيار الثاني" />
+              <input id="devOpt2" placeholder="الخيار الثالث" />
+              <input id="devOpt3" placeholder="الخيار الرابع" />
+            </div>
+            <div class="grid-2" style="margin-top:8px;">
+              <select id="devCorrect">
+                <option value="0">الإجابة الصحيحة: الخيار الأول</option>
+                <option value="1">الإجابة الصحيحة: الخيار الثاني</option>
+                <option value="2">الإجابة الصحيحة: الخيار الثالث</option>
+                <option value="3">الإجابة الصحيحة: الخيار الرابع</option>
+              </select>
+              <button class="primary" onclick="devAddQuestion()">حفظ السؤال في البنك</button>
+            </div>
+          </div>
+
+          <div class="inner-card" style="margin-bottom:12px;">
+            <h4>2. استيراد أسئلة من ملف TXT / نص</h4>
+            <p class="muted" style="font-size:0.8rem;">الصيغة لكل سطر: السؤال | خيار1 | خيار2 | خيار3 | خيار4 | رقم_الصحيح(1-4)</p>
+            <input type="file" id="txtImportFile" accept=".txt" onchange="importQuestionsFromTxt(event)" />
+          </div>
+
+          <div class="inner-card">
+            <h4>3. إدارة النجوم وسجل التدقيق</h4>
+            <div class="grid-2">
+              <input id="devStarsDelta" type="number" value="100" placeholder="عدد النجوم (+ أو -)" />
+              <button class="primary" onclick="devGrantStars()">تحديث الرصيد وتسجيل العملية</button>
+            </div>
+            <div id="auditLogsList" style="margin-top:10px;"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav">
+      <button class="active" onclick="switchTab('home', this)">المواد</button>
+      <button onclick="switchTab('exam', this)">الامتحانات</button>
+      <button onclick="switchTab('focus', this)">التركيز</button>
+      <button onclick="switchTab('world', this)">العالم</button>
+      <button onclick="switchTab('social', this)">المتصدرون</button>
+    </nav>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
