@@ -34,10 +34,10 @@ const SHOP_ITEMS = [
   { id: 'farm_greenhouse', name: 'بيت زجاجي للمزرعة', cost: 80 }
 ];
 
+// Supabase retained as an inactive compatibility placeholder during migration.
 let sb = null;
-if (window.APP_CONFIG && window.APP_CONFIG.SUPABASE_URL && window.APP_CONFIG.SUPABASE_ANON_KEY && window.supabase) {
-  sb = window.supabase.createClient(window.APP_CONFIG.SUPABASE_URL, window.APP_CONFIG.SUPABASE_ANON_KEY);
-}
+const firebaseAuth = window.firebaseAuth;
+const firebaseDb = window.firebaseDb;
 
 let authMode = 'login';
 let currentUser = null;
@@ -87,75 +87,50 @@ async function handleAuthSubmit() {
   const email = document.getElementById('authEmail').value.trim();
   const password = document.getElementById('authPass').value;
   const msgEl = document.getElementById('authMsg');
-  msgEl.textContent = '';
-  msgEl.className = 'bad';
-
-  if (!email || !password) {
-    msgEl.textContent = 'يرجى إدخال البريد الإلكتروني وكلمة المرور.';
-    return;
-  }
-  if (!sb) {
-    msgEl.textContent = 'تعذر الاتصال بخدمة الحسابات. تحقق من تحميل مكتبة Supabase وإعدادات config.js.';
-    return;
-  }
-
+  msgEl.textContent = ''; msgEl.className = 'bad';
+  if (!email || !password) { msgEl.textContent = 'يرجى إدخال البريد الإلكتروني وكلمة المرور.'; return; }
+  if (!firebaseAuth || !firebaseDb) { msgEl.textContent = 'تعذر الاتصال بـ Firebase. تحقق من إعدادات الربط.'; return; }
   const submitButton = document.querySelector('#authScreen button.primary');
   if (submitButton) { submitButton.disabled = true; submitButton.textContent = 'جارٍ التحقق...'; }
   try {
+    let credential;
     if (authMode === 'signup') {
       const name = document.getElementById('authName').value.trim() || 'طالب جديد';
       const dept = document.getElementById('authDept').value;
-      const { data, error } = await sb.auth.signUp({
-        email,
-        password,
-        options: { data: { display_name: name, department: dept } }
+      credential = await firebaseAuth.createUserWithEmailAndPassword(email, password);
+      await credential.user.updateProfile({ displayName: name });
+      await firebaseDb.collection('profiles').doc(credential.user.uid).set({
+        display_name: name, department: dept, role: 'student', stars_balance: 0,
+        created_at: firebase.firestore.FieldValue.serverTimestamp()
       });
-      if (error) throw error;
-      if (data.session && data.user) {
-        msgEl.className = 'ok';
-        msgEl.textContent = 'تم إنشاء الحساب والدخول بنجاح.';
-        await loadProfileFromSupabase(data.user);
-      } else {
-        msgEl.className = 'ok';
-        msgEl.textContent = 'تم إنشاء الحساب. إذا كان تأكيد البريد مفعّلاً، افتح رسالة التأكيد ثم سجّل الدخول.';
-      }
-    } else {
-      const { data, error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) throw error;
-      if (!data?.user) throw new Error('لم يرجع الخادم بيانات الحساب. حاول مرة أخرى.');
-      await loadProfileFromSupabase(data.user);
-    }
+    } else credential = await firebaseAuth.signInWithEmailAndPassword(email, password);
+    await loadProfileFromFirebase(credential.user);
   } catch (error) {
-    const raw = String(error?.message || 'حدث خطأ غير معروف');
-    const friendly = raw.toLowerCase().includes('invalid login credentials')
-      ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة، أو أن الحساب غير مسجّل.'
-      : raw.toLowerCase().includes('email not confirmed')
-        ? 'يجب تأكيد البريد الإلكتروني من الرسالة المرسلة إليك أولاً.'
-        : raw.toLowerCase().includes('failed to fetch')
-          ? 'تعذر الوصول إلى Supabase. تحقق من الإنترنت ورابط المشروع ومفتاح النشر في config.js.'
-          : raw;
-    msgEl.textContent = friendly;
+    const code = String(error?.code || '');
+    msgEl.textContent = code.includes('email-already-in-use') ? 'هذا البريد مسجّل مسبقاً.'
+      : code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found') ? 'البريد الإلكتروني أو كلمة المرور غير صحيحة.'
+      : code.includes('weak-password') ? 'كلمة المرور ضعيفة؛ استخدم 6 أحرف أو أكثر.'
+      : code.includes('permission-denied') ? 'صلاحيات قاعدة البيانات تحتاج إعداداً؛ أخبرني بالخطأ.'
+      : (error?.message || 'حدث خطأ أثناء تسجيل الدخول.');
   } finally {
     if (submitButton) { submitButton.disabled = false; submitButton.textContent = 'دخول إلى المنصة'; }
   }
 }
-
-async function loadProfileFromSupabase(user) {
+async function loadProfileFromFirebase(user) {
   currentUser = user;
-  const { data: profile, error } = await sb.from('profiles')
-    .select('display_name,role,department,stars_balance')
-    .eq('id', user.id).maybeSingle();
-  if (error || !profile) {
-    const msg = document.getElementById('authMsg');
-    if (msg) msg.textContent = error ? `تعذر تحميل ملف الحساب: ${error.message}` : 'الحساب موجود لكن ملف الطالب غير موجود. راجع إعداد قاعدة البيانات.';
-    return;
+  const ref = firebaseDb.collection('profiles').doc(user.uid);
+  let snap = await ref.get();
+  if (!snap.exists) {
+    await ref.set({ display_name: user.displayName || 'طالب جديد', department: 'الكهرباء',
+      role: 'student', stars_balance: 0, created_at: firebase.firestore.FieldValue.serverTimestamp() });
+    snap = await ref.get();
   }
-  localDB.name = profile.display_name || 'طالب مجرتي';
-  localDB.role = profile.role === 'owner' ? 'owner' : 'student';
+  const profile = snap.data() || {};
+  localDB.name = profile.display_name || user.displayName || 'طالب مجرتي';
+  localDB.role = 'student';
   localDB.dept = profile.department || localDB.dept;
   localDB.stars = Number(profile.stars_balance || 0);
-  persistLocal();
-  enterApp();
+  persistLocal(); enterApp();
 }
 
 function enterDemoMode() {
@@ -171,7 +146,7 @@ function enterApp() {
 }
 
 async function logoutUser() {
-  if (sb) await sb.auth.signOut();
+  if (firebaseAuth) await firebaseAuth.signOut();
   location.reload();
 }
 
@@ -760,21 +735,12 @@ async function saveFocusRewardSettings() {
   alert('تم حفظ إعدادات المكافآت.');
 }
 
-// استعادة جلسة Supabase عند فتح الصفحة، حتى لا يضطر المستخدم لتسجيل الدخول كل مرة.
-async function restoreAuthSession() {
-  if (!sb) return;
-  try {
-    const { data, error } = await sb.auth.getSession();
-    if (error) throw error;
-    if (data?.session?.user) await loadProfileFromSupabase(data.session.user);
-  } catch (error) {
+// Restore Firebase sign-in session automatically.
+if (firebaseAuth) firebaseAuth.onAuthStateChanged(async user => {
+  if (!user) return;
+  try { await loadProfileFromFirebase(user); }
+  catch (error) {
     const msg = document.getElementById('authMsg');
-    if (msg) msg.textContent = `تعذر استعادة الجلسة: ${error.message}`;
+    if (msg) msg.textContent = 'تعذر تحميل ملف الحساب: ' + (error.message || error);
   }
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', restoreAuthSession, { once: true });
-} else {
-  restoreAuthSession();
-}
+});
