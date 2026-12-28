@@ -200,10 +200,13 @@ function initUI() {
 }
 
 function toggleDevMode() {
-  if (localDB.role !== 'owner') return;
+  if (localDB.role !== 'owner' || !enhancedIsOwner()) return;
   localDB.devView = !localDB.devView;
   persistLocal();
+  const socialButton = document.querySelector('.bottom-nav button:last-child');
+  if (socialButton) switchTab('social', socialButton);
   renderAll();
+  if (localDB.devView) document.getElementById('developerPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function changeDepartment(dept) {
@@ -224,7 +227,7 @@ function renderAll() {
   document.getElementById('starsBadge').textContent = `★ ${localDB.stars}`;
   document.getElementById('currentDeptBadge').textContent = localDB.dept;
   document.getElementById('headerSub').textContent = `مرحباً ${localDB.name}`;
-  document.getElementById('modeToggleBtn').textContent = localDB.devView ? 'وضع الطالب' : 'وضع المطور';
+  document.getElementById('modeToggleBtn').textContent = localDB.devView ? 'رجوع لوضع الطالب' : 'لوحة الإدارة';
   document.getElementById('developerPanel').classList.toggle('hidden', !(localDB.role === 'owner' && localDB.devView));
 
   const spec = DEPARTMENT_SUBJECTS[localDB.dept] || [];
