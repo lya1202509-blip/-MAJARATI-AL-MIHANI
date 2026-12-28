@@ -497,6 +497,70 @@ const FOCUS_STORE_ITEMS = [
   {id:'focus_golden',name:'المدار الذهبي',cost:200,art:'gold',kind:'ساعة رقمية'}
 ];
 
+const WORLD_ITEMS = [
+  { id: 'home_lamp', category: 'house', name: 'مصباح الحديقة', cost: 25, icon: '💡' },
+  { id: 'home_fountain', category: 'house', name: 'نافورة صغيرة', cost: 70, icon: '⛲' },
+  { id: 'home_swing', category: 'house', name: 'أرجوحة خشبية', cost: 55, icon: '🪑' },
+  { id: 'farm_olive', category: 'farm', name: 'شجرة زيتون', cost: 35, icon: '🌳' },
+  { id: 'farm_flowers', category: 'farm', name: 'أحواض زهور', cost: 30, icon: '🌷' },
+  { id: 'farm_greenhouse', category: 'farm', name: 'بيت زجاجي', cost: 90, icon: '🏡' },
+  { id: 'planet_stars', category: 'planet', name: 'نجوم مضيئة', cost: 45, icon: '✨' }
+];
+
+ 
+function renderWorldStores() {
+  const targets = { house: 'houseShopGrid', farm: 'farmShopGrid', planet: 'planetShopGrid' };
+  for (const [category, elementId] of Object.entries(targets)) {
+    const el = document.getElementById(elementId);
+    if (!el) continue;
+    el.innerHTML = WORLD_ITEMS.filter(item => item.category === category).map(item => {
+      const owned = (localDB.ownedItems || []).includes(item.id);
+      return `<div class="subject-tile">
+        <div style="font-size:1.6rem">${item.icon}</div>
+        <strong>${item.name}</strong>
+        <p class="muted">${item.cost} ★</p>
+        <button class="${owned ? 'ghost' : 'primary'}" ${owned ? 'disabled' : ''} onclick="buyWorldItem('${item.id}')">${owned ? 'مملوك ✓' : 'شراء بالنجوم'}</button>
+      </div>`;
+    }).join('');
+  }
+}
+
+async function buyWorldItem(itemId) {
+  const item = WORLD_ITEMS.find(entry => entry.id === itemId);
+  if (!item || !currentUser?.uid || !firebaseDb) return;
+  if ((localDB.ownedItems || []).includes(itemId)) return alert('هذا العنصر مملوك مسبقاً.');
+  const isOwner = enhancedIsOwner();
+  const profileRef = firebaseDb.collection('profiles').doc(currentUser.uid);
+  const worldRef = firebaseDb.collection('user_worlds').doc(currentUser.uid);
+  try {
+    await firebaseDb.runTransaction(async transaction => {
+      const profileSnap = await transaction.get(profileRef);
+      const worldSnap = await transaction.get(worldRef);
+      if (!profileSnap.exists) throw new Error('ملف الحساب غير موجود.');
+      const profile = profileSnap.data() || {};
+      const world = worldSnap.exists ? worldSnap.data() : {};
+      const balance = Number(profile.stars_balance || 0);
+      const owned = Array.isArray(world.owned_items) ? world.owned_items : [];
+      if (owned.includes(itemId)) throw new Error('العنصر مملوك مسبقاً.');
+      if (!isOwner && balance < item.cost) throw new Error('رصيد النجوم غير كافٍ.');
+      if (!isOwner) transaction.update(profileRef, { stars_balance: balance - item.cost });
+      transaction.set(worldRef, {
+        planet_level: Number(world.planet_level || 1),
+        farm_level: Number(world.farm_level || 1),
+        house_level: Number(world.house_level || 1),
+        owned_items: [...owned, itemId],
+        updated_at: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
+    localDB.ownedItems = [...new Set([...(localDB.ownedItems || []), itemId])];
+    if (!isOwner) localDB.stars = Math.max(0, localDB.stars - item.cost);
+    persistLocal();
+    renderAll();
+  } catch (error) {
+    alert(error.message || 'تعذر شراء العنصر.');
+  }
+}
+
 function enhancedIsOwner(){ return !!(currentUser && localDB.role === 'owner' && currentUser.id !== 'demo-user'); }
 function renderEnhancedFeatures(){
   const badge=document.getElementById('starsBadge');
@@ -512,6 +576,7 @@ function renderEnhancedFeatures(){
       </div>`;
     }).join('');
   }
+  renderWorldStores();
   const gift=document.querySelector('.developer-gift-card');
   if(gift) gift.classList.toggle('hidden',!enhancedIsOwner() && localDB.role!=='owner');
 }
