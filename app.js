@@ -217,6 +217,7 @@ function switchTab(tab, btn) {
   document.getElementById('tab-' + tab).classList.remove('hidden');
   document.querySelectorAll('.bottom-nav button').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
+  if (tab === 'world') render3DWorld();
 }
 
 function renderAll() {
@@ -486,7 +487,173 @@ function renderEnhancedFeatures(){
   if(gift) gift.classList.toggle('hidden',!enhancedIsOwner() && localDB.role!=='owner');
 }
 const baseRenderAll = renderAll;
-renderAll = function(){ baseRenderAll(); renderEnhancedFeatures(); };
+renderAll = function(){ baseRenderAll(); renderEnhancedFeatures(); if (!document.getElementById('tab-world')?.classList.contains('hidden')) render3DWorld(); };
+
+function render3DWorld() {
+  const mount = document.getElementById('worldScene');
+  if (!mount || !window.THREE || mount.clientWidth < 10) return;
+  const THREE = window.THREE;
+
+  if (!world3DRenderer) {
+    mount.innerHTML = '';
+    world3DScene = new THREE.Scene();
+    world3DScene.background = new THREE.Color('#102131');
+    world3DScene.fog = new THREE.Fog('#102131', 13, 27);
+
+    world3DCamera = new THREE.PerspectiveCamera(38, mount.clientWidth / Math.max(1, mount.clientHeight), 0.1, 100);
+    world3DCamera.position.set(8, 7, 10);
+    world3DCamera.lookAt(0, 0.5, 0);
+
+    world3DRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    world3DRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    world3DRenderer.setSize(mount.clientWidth, mount.clientHeight);
+    world3DRenderer.shadowMap.enabled = true;
+    world3DRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    mount.appendChild(world3DRenderer.domElement);
+    world3DRenderer.domElement.setAttribute('aria-label', 'مشهد ثلاثي الأبعاد لبيت الطالب ومزرعته');
+    world3DRenderer.domElement.style.touchAction = 'pan-y';
+
+    world3DScene.add(new THREE.HemisphereLight(0xd9efff, 0x30412d, 2.1));
+    const sun = new THREE.DirectionalLight(0xffe3ad, 3.2);
+    sun.position.set(5, 10, 6);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    world3DScene.add(sun);
+
+    world3DGroup = new THREE.Group();
+    world3DScene.add(world3DGroup);
+
+    const mat = (color, roughness = 0.85) => new THREE.MeshStandardMaterial({ color, roughness });
+    const grass = mat('#3d8159');
+    const soil = mat('#72513a');
+    const wall = mat('#e0c99b');
+    const roofMat = mat('#8d4d3c');
+    const dark = mat('#27364b');
+    const glass = new THREE.MeshStandardMaterial({ color: '#8dd5e8', roughness: 0.25, metalness: 0.15 });
+    const leaf = mat('#4fa66b');
+    const trunk = mat('#765034');
+
+    const ground = new THREE.Mesh(new THREE.BoxGeometry(12, 0.35, 9), grass);
+    ground.position.y = -0.22;
+    ground.receiveShadow = true;
+    world3DGroup.add(ground);
+
+    const path = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.08, 6.2), mat('#c4ad83'));
+    path.position.set(1.3, 0.0, 0.7);
+    world3DGroup.add(path);
+
+    const house = new THREE.Group();
+    house.name = 'studentHouse';
+    const base = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.1, 2.7), wall);
+    base.position.y = 1.05;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    house.add(base);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.35, 1.55, 4), roofMat);
+    roof.rotation.y = Math.PI / 4;
+    roof.scale.z = 0.78;
+    roof.position.y = 2.85;
+    roof.castShadow = true;
+    house.add(roof);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.25, 0.09), dark);
+    door.position.set(0.55, 0.62, 1.39);
+    house.add(door);
+    for (const x of [-0.9, 1.05]) {
+      const windowMesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.58, 0.1), glass);
+      windowMesh.position.set(x, 1.3, 1.39);
+      house.add(windowMesh);
+    }
+    house.position.set(-2.25, 0, -0.7);
+    world3DGroup.add(house);
+
+    const field = new THREE.Group();
+    field.name = 'studentFarm';
+    const plot = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.16, 4.3), soil);
+    plot.position.set(0, 0.03, 0);
+    field.add(plot);
+    const plants = [];
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 5; col++) {
+        const plant = new THREE.Group();
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.07, 0.65, 7), leaf);
+        stem.position.y = 0.38;
+        plant.add(stem);
+        for (let n = 0; n < 3; n++) {
+          const leafMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 7), leaf);
+          leafMesh.scale.set(1.45, 0.55, 0.7);
+          leafMesh.position.set((n - 1) * 0.12, 0.42 + n * 0.12, n % 2 ? 0.1 : -0.1);
+          plant.add(leafMesh);
+        }
+        plant.position.set(-1.55 + col * 0.76, 0.12, -1.5 + row * 0.95);
+        field.add(plant);
+        plants.push(plant);
+      }
+    }
+    field.position.set(3.3, 0, 1.15);
+    field.rotation.y = -0.08;
+    field.userData.plants = plants;
+    world3DGroup.add(field);
+
+    for (const [x, z, scale] of [[-4.8, 2.8, 1.1], [0.2, -3.1, 0.9], [5.1, -2.5, 1.2]]) {
+      const tree = new THREE.Group();
+      const bark = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 1.35, 8), trunk);
+      bark.position.y = 0.68;
+      tree.add(bark);
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(0.82, 12, 10), leaf);
+      crown.position.y = 1.65;
+      crown.scale.set(1, 1.2, 1);
+      tree.add(crown);
+      tree.position.set(x, 0, z);
+      tree.scale.setScalar(scale);
+      world3DGroup.add(tree);
+    }
+
+    let dragging = false;
+    let lastX = 0;
+    world3DRenderer.domElement.addEventListener('pointerdown', event => {
+      dragging = true;
+      lastX = event.clientX;
+      world3DRenderer.domElement.setPointerCapture(event.pointerId);
+    });
+    world3DRenderer.domElement.addEventListener('pointermove', event => {
+      if (!dragging) return;
+      world3DGroup.rotation.y += (event.clientX - lastX) * 0.012;
+      lastX = event.clientX;
+    });
+    const stopDrag = () => { dragging = false; };
+    world3DRenderer.domElement.addEventListener('pointerup', stopDrag);
+    world3DRenderer.domElement.addEventListener('pointercancel', stopDrag);
+
+    const resizeWorld = () => {
+      if (!world3DRenderer || !mount.clientWidth) return;
+      world3DCamera.aspect = mount.clientWidth / Math.max(1, mount.clientHeight);
+      world3DCamera.updateProjectionMatrix();
+      world3DRenderer.setSize(mount.clientWidth, mount.clientHeight);
+    };
+    if (window.ResizeObserver) new ResizeObserver(resizeWorld).observe(mount);
+    else window.addEventListener('resize', resizeWorld);
+
+    const animate = () => {
+      world3DFrame = requestAnimationFrame(animate);
+      world3DRenderer.render(world3DScene, world3DCamera);
+    };
+    animate();
+  }
+
+  const houseLevel = Math.max(1, Number(localDB.world.house || 1));
+  const farmLevel = Math.max(1, Number(localDB.world.farm || 1));
+  const house = world3DGroup.getObjectByName('studentHouse');
+  const farm = world3DGroup.getObjectByName('studentFarm');
+  if (house) house.scale.setScalar(1 + Math.min(8, houseLevel - 1) * 0.045);
+  if (farm?.userData?.plants) {
+    farm.userData.plants.forEach((plant, index) => {
+      const unlocked = index < Math.min(20, 5 + farmLevel * 3);
+      plant.visible = unlocked;
+      const growth = 0.55 + Math.min(8, farmLevel) * 0.09;
+      plant.scale.set(1, growth, 1);
+    });
+  }
+}
 
 const baseRecordStars = recordStars;
 recordStars = function(delta,reason){
