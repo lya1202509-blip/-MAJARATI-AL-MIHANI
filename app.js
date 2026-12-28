@@ -38,6 +38,16 @@ const SHOP_ITEMS = [
 let sb = null;
 const firebaseAuth = window.firebaseAuth;
 const firebaseDb = window.firebaseDb;
+// The developer identity is also enforced by Firestore Security Rules.
+const OWNER_EMAIL = 'lya120257@gmail.com';
+function isOwnerAccount(user) {
+  return !!user?.email && user.email.toLowerCase() === OWNER_EMAIL;
+}
+let world3DRenderer = null;
+let world3DScene = null;
+let world3DCamera = null;
+let world3DFrame = 0;
+let world3DGroup = null;
 
 let authMode = 'login';
 let currentUser = null;
@@ -100,7 +110,7 @@ async function handleAuthSubmit() {
       credential = await firebaseAuth.createUserWithEmailAndPassword(email, password);
       await credential.user.updateProfile({ displayName: name });
       await firebaseDb.collection('profiles').doc(credential.user.uid).set({
-        display_name: name, department: dept, role: 'student', stars_balance: 0,
+        display_name: name, department: dept, role: isOwnerAccount(credential.user) ? 'owner' : 'student', stars_balance: 0,
         created_at: firebase.firestore.FieldValue.serverTimestamp()
       });
     } else credential = await firebaseAuth.signInWithEmailAndPassword(email, password);
@@ -118,19 +128,42 @@ async function handleAuthSubmit() {
 }
 async function loadProfileFromFirebase(user) {
   currentUser = user;
+  const owner = isOwnerAccount(user);
   const ref = firebaseDb.collection('profiles').doc(user.uid);
   let snap = await ref.get();
   if (!snap.exists) {
-    await ref.set({ display_name: user.displayName || 'طالب جديد', department: 'الكهرباء',
-      role: 'student', stars_balance: 0, created_at: firebase.firestore.FieldValue.serverTimestamp() });
+    await ref.set({
+      display_name: user.displayName || 'طالب جديد',
+      department: 'الكهرباء',
+      role: owner ? 'owner' : 'student',
+      stars_balance: 0,
+      created_at: firebase.firestore.FieldValue.serverTimestamp()
+    });
     snap = await ref.get();
   }
-  const profile = snap.data() || {};
+  let profile = snap.data() || {};
+  // The verified developer email is checked again by Firestore Rules.
+  if (owner && profile.role !== 'owner') {
+    await ref.update({ role: 'owner' });
+    snap = await ref.get();
+    profile = snap.data() || {};
+  }
   localDB.name = profile.display_name || user.displayName || 'طالب مجرتي';
-  localDB.role = 'student';
+  localDB.role = owner ? 'owner' : 'student';
   localDB.dept = profile.department || localDB.dept;
   localDB.stars = Number(profile.stars_balance || 0);
-  persistLocal(); enterApp();
+  const worldSnap = await firebaseDb.collection('user_worlds').doc(user.uid).get();
+  if (worldSnap.exists) {
+    const w = worldSnap.data() || {};
+    localDB.world = { planet: Number(w.planet_level || 1), farm: Number(w.farm_level || 1), house: Number(w.house_level || 1), ...(w.world || {}) };
+    localDB.ownedItems = Array.isArray(w.owned_items) ? w.owned_items : localDB.ownedItems;
+  } else {
+    await firebaseDb.collection('user_worlds').doc(user.uid).set({
+      planet_level: 1, farm_level: 1, house_level: 1, owned_items: [], updated_at: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }
+  persistLocal();
+  enterApp();
 }
 
 function enterDemoMode() {
@@ -615,15 +648,20 @@ function resetFocusTimer() {
 }
 
 async function refreshProfileBalance() {
-  if (!sb || !currentUser || currentUser.id === 'demo-user') return;
-  const { data, error } = await sb.from('profiles').select('display_name,role,department,stars_balance').eq('id', currentUser.id).maybeSingle();
-  if (error || !data) return;
-  localDB.name = data.display_name || localDB.name;
-  localDB.role = data.role || 'student';
-  localDB.dept = data.department || localDB.dept;
-  localDB.stars = Number(data.stars_balance || 0);
-  persistLocal();
-  renderAll();
+  if (!firebaseDb || !currentUser?.uid) return;
+  try {
+    const snap = await firebaseDb.collection('profiles').doc(currentUser.uid).get();
+    if (!snap.exists) return;
+    const data = snap.data() || {};
+    localDB.name = data.display_name || localDB.name;
+    localDB.role = isOwnerAccount(currentUser) ? 'owner' : 'student';
+    localDB.dept = data.department || localDB.dept;
+    localDB.stars = Number(data.stars_balance || 0);
+    persistLocal();
+    renderAll();
+  } catch (error) {
+    console.warn('تعذر تحديث رصيد النجوم', error);
+  }
 }
 
 async function buyFocusStoreItem(id) {
@@ -689,38 +727,57 @@ async function searchGiftStudents() {
   selectedGiftStudent = null;
   if (query.length < 2) { results.innerHTML = ''; return; }
   giftSearchTimer = setTimeout(async () => {
-    if (!sb || !enhancedIsOwner()) {
-      results.textContent = 'البحث عن الطلاب يتطلب الدخول بحساب المطور المتصل.';
+    if (!firebaseDb || !enhancedIsOwner()) {
+      results.textContent = 'البحث عن الطلاب متاح لحساب المطور فقط.';
       return;
     }
-    const { data, error } = await sb.from('profiles').select('id,display_name,department').eq('role', 'student').ilike('display_name', `%${query}%`).limit(8);
-    if (error) { results.textContent = `تعذر البحث: ${error.message}`; return; }
-    if (!data?.length) { results.textContent = 'لم يتم العثور على طالب بهذا الاسم.'; return; }
-    results.innerHTML = data.map(student => `<button type="button" class="gift-result" data-student-id="${student.id}"><span>${String(student.display_name || 'طالب').replace(/[<>]/g, '')}<small>${String(student.department || '').replace(/[<>]/g, '')}</small></span><span>اختيار</span></button>`).join('');
-    results.querySelectorAll('[data-student-id]').forEach(button => button.addEventListener('click', () => {
-      selectedGiftStudent = data.find(student => student.id === button.dataset.studentId) || null;
-      results.querySelectorAll('[data-student-id]').forEach(b => b.classList.remove('active'));
-      button.classList.add('active');
-      const status = document.getElementById('giftStatus');
-      if (status) status.textContent = `تم اختيار: ${selectedGiftStudent?.display_name || ''}`;
-    }));
-  }, 300);
+    try {
+      const snap = await firebaseDb.collection('profiles').where('role', '==', 'student').limit(150).get();
+      const data = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+        .filter(student => String(student.display_name || '').toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+        .slice(0, 8);
+      if (!data.length) { results.textContent = 'لم يتم العثور على طالب بهذا الاسم.'; return; }
+      results.innerHTML = data.map(student => `<button type="button" class="gift-result" data-student-id="${student.id}"><span>${String(student.display_name || 'طالب').replace(/[<>]/g, '')}<small>${String(student.department || '').replace(/[<>]/g, '')}</small></span><span>اختيار</span></button>`).join('');
+      results.querySelectorAll('[data-student-id]').forEach(button => button.addEventListener('click', () => {
+        selectedGiftStudent = data.find(student => student.id === button.dataset.studentId) || null;
+        results.querySelectorAll('[data-student-id]').forEach(b => b.classList.remove('active'));
+        button.classList.add('active');
+        const status = document.getElementById('giftStatus');
+        if (status) status.textContent = `تم اختيار: ${selectedGiftStudent?.display_name || ''}`;
+      }));
+    } catch (error) {
+      results.textContent = 'تعذر البحث عن الطلاب: ' + (error.message || error);
+    }
+  }, 250);
 }
 
 async function giftStarsToStudent() {
   const status = document.getElementById('giftStatus');
-  if (!enhancedIsOwner() || !sb) { if (status) status.textContent = 'هذه الخاصية متاحة لحساب المطور المتصل فقط.'; return; }
+  if (!enhancedIsOwner() || !firebaseDb) { if (status) status.textContent = 'هذه الخاصية متاحة لحساب المطور المتصل فقط.'; return; }
   if (!selectedGiftStudent) { if (status) status.textContent = 'ابحث عن طالب واختره أولاً.'; return; }
   const amount = Math.floor(Number(document.getElementById('giftStarsAmount')?.value || 0));
-  if (!Number.isInteger(amount) || amount < 1 || amount > 1000000) { if (status) status.textContent = 'أدخل عدداً صحيحاً بين 1 و1,000,000.'; return; }
-  const { error } = await sb.rpc('gift_stars_to_student', {
-    p_student_id: selectedGiftStudent.id, p_amount: amount, p_reason: 'هدية من المطور'
-  });
-  if (error) { if (status) status.textContent = `فشل إرسال الهدية: ${error.message}`; return; }
-  if (status) status.textContent = `تم إرسال ${amount} ★ إلى ${selectedGiftStudent.display_name}.`;
-  selectedGiftStudent = null;
-  document.getElementById('giftStudentSearch').value = '';
-  document.getElementById('giftStudentResults').innerHTML = '';
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 1000000) { if (status) status.textContent = 'أدخل عدداً صحيحاً بين 1 و1,000,000.'; return; }
+  const student = selectedGiftStudent;
+  const studentRef = firebaseDb.collection('profiles').doc(student.id);
+  const ledgerRef = firebaseDb.collection('star_transactions').doc();
+  try {
+    await firebaseDb.runTransaction(async transaction => {
+      const snap = await transaction.get(studentRef);
+      if (!snap.exists || snap.data().role !== 'student') throw new Error('حساب الطالب غير موجود.');
+      const balance = Number(snap.data().stars_balance || 0);
+      transaction.update(studentRef, { stars_balance: balance + amount });
+      transaction.set(ledgerRef, {
+        user_id: student.id, actor_id: currentUser.uid, delta: amount,
+        reason: 'هدية من المطور', created_at: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    });
+    if (status) status.textContent = `تم إرسال ${amount} ★ إلى ${student.display_name}.`;
+    selectedGiftStudent = null;
+    document.getElementById('giftStudentSearch').value = '';
+    document.getElementById('giftStudentResults').innerHTML = '';
+  } catch (error) {
+    if (status) status.textContent = 'فشل إرسال الهدية: ' + (error.message || error);
+  }
 }
 
 async function saveFocusRewardSettings() {
