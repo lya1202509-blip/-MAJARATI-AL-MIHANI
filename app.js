@@ -385,10 +385,39 @@ function removeSchedule(idx) {
   renderAll();
 }
 
-function upgradeWorld(type, cost) {
-  if (localDB.stars < cost) return alert('رصيد النجوم غير كافٍ.');
-  localDB.world[type] += 1;
-  recordStars(-cost, `تطوير ${type} إلى المستوى ${localDB.world[type]}`);
+async function upgradeWorld(type, cost) {
+  if (!['planet', 'farm', 'house'].includes(type)) return;
+  if (!currentUser?.uid || !firebaseDb) return alert('سجّل الدخول أولاً لحفظ تطويرات عالمك.');
+  const isOwner = enhancedIsOwner();
+  const profileRef = firebaseDb.collection('profiles').doc(currentUser.uid);
+  const worldRef = firebaseDb.collection('user_worlds').doc(currentUser.uid);
+  const field = type === 'farm' ? 'farm_level' : type === 'house' ? 'house_level' : 'planet_level';
+  try {
+    await firebaseDb.runTransaction(async transaction => {
+      const profileSnap = await transaction.get(profileRef);
+      const worldSnap = await transaction.get(worldRef);
+      if (!profileSnap.exists) throw new Error('ملف الطالب غير موجود.');
+      const profile = profileSnap.data() || {};
+      const world = worldSnap.exists ? worldSnap.data() : {};
+      const balance = Number(profile.stars_balance || 0);
+      if (!isOwner && balance < cost) throw new Error('رصيد النجوم غير كافٍ.');
+      const level = Number(world[field] || 1) + 1;
+      if (!isOwner) transaction.update(profileRef, { stars_balance: balance - cost });
+      transaction.set(worldRef, {
+        planet_level: Number(world.planet_level || 1) + (type === 'planet' ? 1 : 0),
+        farm_level: Number(world.farm_level || 1) + (type === 'farm' ? 1 : 0),
+        house_level: Number(world.house_level || 1) + (type === 'house' ? 1 : 0),
+        owned_items: Array.isArray(world.owned_items) ? world.owned_items : [],
+        updated_at: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
+    localDB.world[type] = Number(localDB.world[type] || 1) + 1;
+    if (!isOwner) localDB.stars = Math.max(0, localDB.stars - cost);
+    persistLocal();
+    renderAll();
+  } catch (error) {
+    alert(error.message || 'تعذر تطوير العالم.');
+  }
 }
 
 function buyShopItem(id, cost, name) {
