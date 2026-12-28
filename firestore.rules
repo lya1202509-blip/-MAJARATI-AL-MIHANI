@@ -46,7 +46,18 @@ service cloud.firestore {
 
     match /user_worlds/{userId} {
       allow read: if signedIn() && (request.auth.uid == userId || isOwner());
-      allow create, update: if signedIn() && (request.auth.uid == userId || isOwner());
+      allow create: if isOwner()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.planet_level == 1
+          && request.resource.data.farm_level == 1
+          && request.resource.data.house_level == 1
+          && request.resource.data.owned_items is list);
+      allow update: if isOwner()
+        || (signedIn()
+          && request.auth.uid == userId
+          && getAfter(/databases/$(database)/documents/profiles/$(userId)).data.stars_balance
+             < get(/databases/$(database)/documents/profiles/$(userId)).data.stars_balance);
       allow delete: if false;
     }
 
