@@ -6,7 +6,81 @@ service cloud.firestore {
     }
     function isOwner() {
       return signedIn()
-        && request.auth.token.email == 'lya120257@gmail.com';
+        && request.auth.token.email.matches('(?i)^lya120257@gmail[.]com;
+    }
+
+    match /profiles/{userId} {
+      allow get: if signedIn() && (request.auth.uid == userId || isOwner());
+      allow list: if isOwner();
+
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'display_name', 'department', 'role', 'stars_balance', 'created_at'
+        ])
+        && request.resource.data.role == (isOwner() ? 'owner' : 'student')
+        && request.resource.data.stars_balance == 0;
+
+      allow update: if isOwner()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.stars_balance <= resource.data.stars_balance
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['display_name', 'department', 'stars_balance']));
+
+      allow delete: if false;
+    }
+
+    match /star_transactions/{transactionId} {
+      allow read: if signedIn()
+        && (resource.data.user_id == request.auth.uid || isOwner());
+      allow create: if isOwner()
+        && request.resource.data.actor_id == request.auth.uid
+        && request.resource.data.user_id is string
+        && request.resource.data.delta is int
+        && request.resource.data.delta > 0
+        && request.resource.data.reason is string;
+      allow update, delete: if false;
+    }
+
+    match /user_worlds/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || isOwner());
+      allow create: if isOwner()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.planet_level == 1
+          && request.resource.data.farm_level == 1
+          && request.resource.data.house_level == 1
+          && request.resource.data.owned_items is list);
+      allow update: if isOwner()
+        || (signedIn()
+          && request.auth.uid == userId
+          && getAfter(/databases/$(database)/documents/profiles/$(userId)).data.stars_balance
+             < get(/databases/$(database)/documents/profiles/$(userId)).data.stars_balance);
+      allow delete: if false;
+    }
+
+    match /questions/{questionId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isOwner();
+    }
+
+    match /lectures/{lectureId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isOwner();
+    }
+
+    match /audit_logs/{logId} {
+      allow read, create: if isOwner();
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+});
     }
 
     match /profiles/{userId} {
