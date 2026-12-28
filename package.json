@@ -1,10 +1,11 @@
 {
   "name": "majarati-al-mihani",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "منصة مجرتي المهني التعليمية",
   "scripts": {
-    "android:sync": "cap sync android",
+    "build": "node scripts/build.mjs",
+    "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android"
   },
   "dependencies": {
