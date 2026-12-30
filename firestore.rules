@@ -78,7 +78,7 @@ service cloud.firestore {
 
     match /questions/{questionId} {
       allow read: if signedIn();
-      allow create, update, delete: if canManageContent()
+      allow create, update: if canManageContent()
         && request.resource.data.subject is string
         && request.resource.data.text is string
         && request.resource.data.options is list
@@ -86,13 +86,15 @@ service cloud.firestore {
         && request.resource.data.correct is int
         && request.resource.data.correct >= 0
         && request.resource.data.correct <= 3;
+      allow delete: if canManageContent();
     }
 
     match /lectures/{lectureId} {
       allow read: if signedIn();
-      allow create, update, delete: if canManageContent()
+      allow create, update: if canManageContent()
         && request.resource.data.title is string
         && request.resource.data.subject is string;
+      allow delete: if canManageContent();
     }
 
     match /audit_logs/{logId} {
