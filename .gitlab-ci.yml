@@ -1,0 +1,41 @@
+image: node:20-bookworm
+
+stages:
+  - validate
+  - build
+  - deploy
+
+# The web build uses only Node.js built-in modules; no npm install is needed.
+validate:
+  stage: validate
+  script:
+    - node --check app.js
+    - node --check scripts/build.mjs
+
+build_web:
+  stage: build
+  script:
+    - npm run build
+  artifacts:
+    paths:
+      - www/
+    expire_in: 7 days
+
+# Publish the existing web build with GitLab Pages.
+pages:
+  stage: deploy
+  needs:
+    - job: build_web
+      artifacts: true
+  script:
+    - mkdir -p public
+    - cp -a www/. public/
+  pages:
+    publish: public
+  artifacts:
+    paths:
+      - public/
+    expire_in: 7 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "foundation/all-features-roles"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
