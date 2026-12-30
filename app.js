@@ -168,7 +168,7 @@ async function loadProfileFromFirebase(user) {
   let profile = snap.data() || {};
   // The verified developer email is checked again by Firestore Rules.
   if (owner && profile.role !== 'developer') {
-    await ref.update({ role: 'owner' });
+    await ref.update({ role: 'developer' });
     snap = await ref.get();
     profile = snap.data() || {};
   }
