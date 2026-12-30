@@ -1,8 +1,8 @@
 {
-  "name": "majarati-al-mihani",
+  "name": "wahid-mihani",
   "version": "1.1.0",
   "private": true,
-  "description": "منصة مجرتي المهني التعليمية",
+  "description": "منصة واحد مهني التعليمية",
   "scripts": {
     "build": "node scripts/build.mjs",
     "android:sync": "npm run build && cap sync android",
