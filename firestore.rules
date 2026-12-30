@@ -5,24 +5,33 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isOwner() {
+    function isDeveloper() {
+      return signedIn() && request.auth.token.email == 'lya120257@gmail.com';
+    }
+
+    function isAdmin() {
       return signedIn()
-        && request.auth.token.email == 'lya120257@gmail.com';
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function canManageContent() {
+      return isDeveloper() || isAdmin();
     }
 
     match /profiles/{userId} {
-      allow get: if signedIn() && (request.auth.uid == userId || isOwner());
-      allow list: if isOwner();
+      allow get: if signedIn() && (request.auth.uid == userId || isDeveloper());
+      allow list: if isDeveloper();
 
       allow create: if signedIn()
         && request.auth.uid == userId
         && request.resource.data.keys().hasOnly([
           'display_name', 'department', 'role', 'stars_balance', 'created_at'
         ])
-        && request.resource.data.role == (isOwner() ? 'owner' : 'student')
+        && request.resource.data.role == (isDeveloper() ? 'developer' : 'student')
         && request.resource.data.stars_balance == 0;
 
-      allow update: if isOwner()
+      allow update: if isDeveloper()
         || (signedIn()
           && request.auth.uid == userId
           && request.resource.data.role == resource.data.role
@@ -35,9 +44,9 @@ service cloud.firestore {
 
     match /star_transactions/{transactionId} {
       allow read: if signedIn()
-        && (resource.data.user_id == request.auth.uid || isOwner());
+        && (resource.data.user_id == request.auth.uid || isDeveloper());
 
-      allow create: if isOwner()
+      allow create: if isDeveloper()
         && request.resource.data.actor_id == request.auth.uid
         && request.resource.data.user_id is string
         && request.resource.data.delta is int
@@ -48,9 +57,9 @@ service cloud.firestore {
     }
 
     match /user_worlds/{userId} {
-      allow read: if signedIn() && (request.auth.uid == userId || isOwner());
+      allow read: if signedIn() && (request.auth.uid == userId || isDeveloper());
 
-      allow create: if isOwner()
+      allow create: if isDeveloper()
         || (signedIn()
           && request.auth.uid == userId
           && request.resource.data.planet_level == 1
@@ -58,7 +67,7 @@ service cloud.firestore {
           && request.resource.data.house_level == 1
           && request.resource.data.owned_items is list);
 
-      allow update: if isOwner()
+      allow update: if isDeveloper()
         || (signedIn()
           && request.auth.uid == userId
           && getAfter(/databases/$(database)/documents/profiles/$(userId)).data.stars_balance
@@ -69,16 +78,25 @@ service cloud.firestore {
 
     match /questions/{questionId} {
       allow read: if signedIn();
-      allow create, update, delete: if isOwner();
+      allow create, update, delete: if canManageContent()
+        && request.resource.data.subject is string
+        && request.resource.data.text is string
+        && request.resource.data.options is list
+        && request.resource.data.options.size() == 4
+        && request.resource.data.correct is int
+        && request.resource.data.correct >= 0
+        && request.resource.data.correct <= 3;
     }
 
     match /lectures/{lectureId} {
       allow read: if signedIn();
-      allow create, update, delete: if isOwner();
+      allow create, update, delete: if canManageContent()
+        && request.resource.data.title is string
+        && request.resource.data.subject is string;
     }
 
     match /audit_logs/{logId} {
-      allow read, create: if isOwner();
+      allow read, create: if isDeveloper();
       allow update, delete: if false;
     }
 
