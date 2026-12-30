@@ -86,6 +86,30 @@ function persistLocal() {
   localStorage.setItem('majarati_full_db', JSON.stringify(localDB));
 }
 
+function canManageContent() {
+  return !!currentUser?.uid && currentUser.id !== 'demo-user'
+    && ['developer', 'admin'].includes(localDB.role);
+}
+
+async function loadSharedContent() {
+  if (!currentUser?.uid || !firebaseDb) return;
+  try {
+    const [questionsSnap, lecturesSnap] = await Promise.all([
+      firebaseDb.collection('questions').get(),
+      firebaseDb.collection('lectures').get()
+    ]);
+    if (!questionsSnap.empty) {
+      const cloudQuestions = questionsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      const localIds = new Set(cloudQuestions.map(q => q.id));
+      localDB.questions = [...cloudQuestions, ...localDB.questions.filter(q => !localIds.has(q.id))];
+    }
+    localDB.sharedLectures = lecturesSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    persistLocal();
+  } catch (error) {
+    console.warn('تعذر تحميل المحتوى المشترك:', error);
+  }
+}
+
 function switchAuthTab(mode) {
   authMode = mode;
   document.getElementById('btnTabLogin').classList.toggle('active', mode === 'login');
@@ -110,7 +134,7 @@ async function handleAuthSubmit() {
       credential = await firebaseAuth.createUserWithEmailAndPassword(email, password);
       await credential.user.updateProfile({ displayName: name });
       await firebaseDb.collection('profiles').doc(credential.user.uid).set({
-        display_name: name, department: dept, role: isOwnerAccount(credential.user) ? 'owner' : 'student', stars_balance: 0,
+        display_name: name, department: dept, role: isOwnerAccount(credential.user) ? 'developer' : 'student', stars_balance: 0,
         created_at: firebase.firestore.FieldValue.serverTimestamp()
       });
     } else credential = await firebaseAuth.signInWithEmailAndPassword(email, password);
@@ -135,7 +159,7 @@ async function loadProfileFromFirebase(user) {
     await ref.set({
       display_name: user.displayName || 'طالب جديد',
       department: 'الكهرباء',
-      role: owner ? 'owner' : 'student',
+      role: owner ? 'developer' : 'student',
       stars_balance: 0,
       created_at: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -143,13 +167,13 @@ async function loadProfileFromFirebase(user) {
   }
   let profile = snap.data() || {};
   // The verified developer email is checked again by Firestore Rules.
-  if (owner && profile.role !== 'owner') {
+  if (owner && profile.role !== 'developer') {
     await ref.update({ role: 'owner' });
     snap = await ref.get();
     profile = snap.data() || {};
   }
   localDB.name = profile.display_name || user.displayName || 'طالب واحد مهني';
-  localDB.role = owner ? 'owner' : 'student';
+  localDB.role = owner ? 'developer' : (profile.role === 'admin' ? 'admin' : 'student');
   localDB.dept = profile.department || localDB.dept;
   localDB.stars = Number(profile.stars_balance || 0);
   const worldSnap = await firebaseDb.collection('user_worlds').doc(user.uid).get();
@@ -162,6 +186,7 @@ async function loadProfileFromFirebase(user) {
       planet_level: 1, farm_level: 1, house_level: 1, owned_items: [], updated_at: firebase.firestore.FieldValue.serverTimestamp()
     });
   }
+  await loadSharedContent();
   persistLocal();
   enterApp();
 }
@@ -189,7 +214,7 @@ function initUI() {
     .map(d => `<option value="${d}" ${d === localDB.dept ? 'selected' : ''}>${d}</option>`).join('');
 
   const modeBtn = document.getElementById('modeToggleBtn');
-  if (localDB.role === 'owner') {
+  if (localDB.role === 'developer') {
     modeBtn.classList.remove('hidden');
   } else {
     modeBtn.classList.add('hidden');
@@ -200,7 +225,7 @@ function initUI() {
 }
 
 function toggleDevMode() {
-  if (localDB.role !== 'owner' || !enhancedIsOwner()) return;
+  if (localDB.role !== 'developer' || !enhancedIsOwner()) return;
   localDB.devView = !localDB.devView;
   persistLocal();
   const socialButton = document.querySelector('.bottom-nav button:last-child');
@@ -228,7 +253,9 @@ function renderAll() {
   document.getElementById('currentDeptBadge').textContent = localDB.dept;
   document.getElementById('headerSub').textContent = `مرحباً ${localDB.name}`;
   document.getElementById('modeToggleBtn').textContent = localDB.devView ? 'رجوع لوضع الطالب' : 'لوحة الإدارة';
-  document.getElementById('developerPanel').classList.toggle('hidden', !(localDB.role === 'owner' && localDB.devView));
+  document.getElementById('developerPanel').classList.toggle('hidden', !(localDB.role === 'developer' && localDB.devView));
+  document.getElementById('contentAdminPanel')?.classList.toggle('hidden', !canManageContent() || (localDB.role === 'developer' && !localDB.devView));
+  document.getElementById('developerRoleTools')?.classList.toggle('hidden', localDB.role !== 'developer');
 
   const spec = DEPARTMENT_SUBJECTS[localDB.dept] || [];
   document.getElementById('commonSubjectsGrid').innerHTML = COMMON_SUBJECTS
@@ -240,6 +267,10 @@ function renderAll() {
   const subjOptions = allowedSubjects.map(s => `<option value="${s}">${s}</option>`).join('');
   document.getElementById('examSubjectSelect').innerHTML = subjOptions;
   document.getElementById('devQSubject').innerHTML = subjOptions;
+  const adminSubject = document.getElementById('adminQSubject');
+  const lectureSubject = document.getElementById('adminLectureSubject');
+  if (adminSubject) adminSubject.innerHTML = subjOptions;
+  if (lectureSubject) lectureSubject.innerHTML = subjOptions;
 
   const deptQuestions = localDB.questions.filter(q => allowedSubjects.includes(q.subject));
   document.getElementById('bankCountBadge').textContent = `${deptQuestions.length} سؤال متاح لقسمك`;
@@ -251,8 +282,9 @@ function renderAll() {
     ? localDB.attempts.map(a => `<div class="log-row"><span>${a.subject} (${a.score}/${a.total})</span><span class="muted">${a.time}</span></div>`).join('')
     : '<p class="muted">لا توجد محاولات مسجلة بعد.</p>';
 
-  document.getElementById('lecturesList').innerHTML = DEFAULT_LECTURES
-    .map(l => `<div class="log-row"><span>${l.title} <small class="muted">(${l.subject})</small></span><span class="pill">${l.duration}</span></div>`).join('');
+  const lectures = Array.isArray(localDB.sharedLectures) && localDB.sharedLectures.length ? localDB.sharedLectures : DEFAULT_LECTURES;
+  document.getElementById('lecturesList').innerHTML = lectures
+    .map(l => `<div class="log-row"><span>${l.title} <small class="muted">(${l.subject})</small></span><span class="pill">${l.duration || 'محاضرة'}</span>${l.url ? `<a href="${l.url}" target="_blank" rel="noopener">فتح</a>` : ''}</div>`).join('');
 
   document.getElementById('scheduleList').innerHTML = localDB.schedule
     .map((item, i) => `<div class="log-row"><span>⏰ ${item.subject} — ${item.time}</span><button class="ghost" onclick="removeSchedule(${i})">حذف</button></div>`).join('');
@@ -429,8 +461,67 @@ function buyShopItem(id, cost, name) {
   recordStars(-cost, `شراء من المتجر: ${name}`);
 }
 
+
+async function adminAddQuestion() {
+  if (!canManageContent()) return alert('هذه الصلاحية مخصصة للإدارة.');
+  const subject = document.getElementById('adminQSubject').value;
+  const questionText = document.getElementById('adminQText').value.trim();
+  const options = [0,1,2,3].map(i => document.getElementById('adminOpt'+i).value.trim());
+  const correct = Number(document.getElementById('adminCorrect').value);
+  if (!questionText || options.some(value => !value)) return alert('أكمل السؤال والخيارات الأربعة.');
+  try {
+    const ref = await firebaseDb.collection('questions').add({
+      subject, text: questionText, options, correct,
+      created_by: currentUser.uid,
+      created_at: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    localDB.questions.unshift({ id: ref.id, subject, text: questionText, options, correct });
+    localDB.auditLogs.unshift({ action: 'إضافة سؤال بواسطة الإدارة', time: new Date().toLocaleString('ar-IQ') });
+    persistLocal(); renderAll();
+    document.getElementById('adminQText').value = '';
+    [0,1,2,3].forEach(i => document.getElementById('adminOpt'+i).value = '');
+    document.getElementById('contentAdminStatus').textContent = 'تم حفظ السؤال في قاعدة البيانات.';
+  } catch (error) {
+    document.getElementById('contentAdminStatus').textContent = 'تعذر الحفظ: ' + (error.message || 'خطأ غير معروف');
+  }
+}
+
+async function adminAddLecture() {
+  if (!canManageContent()) return alert('هذه الصلاحية مخصصة للإدارة.');
+  const title = document.getElementById('adminLectureTitle').value.trim();
+  const subject = document.getElementById('adminLectureSubject').value;
+  const duration = document.getElementById('adminLectureDuration').value.trim();
+  const url = document.getElementById('adminLectureUrl').value.trim();
+  if (!title) return alert('اكتب عنوان المحاضرة.');
+  if (url && !/^https:\/\//i.test(url)) return alert('رابط المحاضرة يجب أن يبدأ بـ https://');
+  try {
+    const data = { title, subject, duration: duration || 'محاضرة', url, created_by: currentUser.uid, created_at: firebase.firestore.FieldValue.serverTimestamp() };
+    const ref = await firebaseDb.collection('lectures').add(data);
+    localDB.sharedLectures = [...(localDB.sharedLectures || []), { id: ref.id, ...data }];
+    persistLocal(); renderAll();
+    document.getElementById('adminLectureTitle').value = '';
+    document.getElementById('adminLectureDuration').value = '';
+    document.getElementById('adminLectureUrl').value = '';
+    document.getElementById('contentAdminStatus').textContent = 'تم نشر المحاضرة للطلاب.';
+  } catch (error) {
+    document.getElementById('contentAdminStatus').textContent = 'تعذر النشر: ' + (error.message || 'خطأ غير معروف');
+  }
+}
+
+async function developerSetAdminRole() {
+  if (localDB.role !== 'developer' || !enhancedIsOwner()) return;
+  const uid = document.getElementById('adminTargetUid').value.trim();
+  if (!uid) return alert('أدخل UID الحساب من Firebase Authentication.');
+  try {
+    await firebaseDb.collection('profiles').doc(uid).update({ role: 'admin' });
+    document.getElementById('roleAdminStatus').textContent = 'تم منح صلاحية Admin لهذا الحساب.';
+  } catch (error) {
+    document.getElementById('roleAdminStatus').textContent = 'تعذر تعديل الصلاحية: ' + (error.message || 'خطأ غير معروف');
+  }
+}
+
 function devAddQuestion() {
-  if (localDB.role !== 'owner') return;
+  if (localDB.role !== 'developer') return;
   const subject = document.getElementById('devQSubject').value;
   const text = document.getElementById('devQText').value.trim();
   const options = [0, 1, 2, 3].map(i => document.getElementById('devOpt' + i).value.trim());
@@ -446,7 +537,7 @@ function devAddQuestion() {
 }
 
 function importQuestionsFromTxt(evt) {
-  if (localDB.role !== 'owner') return;
+  if (localDB.role !== 'developer') return;
   const file = evt.target.files[0];
   if (!file) return;
   const subject = document.getElementById('devQSubject').value;
@@ -477,7 +568,7 @@ function importQuestionsFromTxt(evt) {
 }
 
 function devGrantStars() {
-  if (localDB.role !== 'owner') return;
+  if (localDB.role !== 'developer') return;
   const delta = Number(document.getElementById('devStarsDelta').value || 0);
   if (!delta) return;
   localDB.auditLogs.unshift({ action: `تعديل نجوم إداري (${delta})`, time: new Date().toLocaleTimeString('ar-IQ') });
@@ -564,10 +655,10 @@ async function buyWorldItem(itemId) {
   }
 }
 
-function enhancedIsOwner(){ return !!(currentUser && localDB.role === 'owner' && currentUser.id !== 'demo-user'); }
+function enhancedIsOwner(){ return !!(currentUser && localDB.role === 'developer' && currentUser.id !== 'demo-user'); }
 function renderEnhancedFeatures(){
   const badge=document.getElementById('starsBadge');
-  if(badge && localDB.role==='owner') badge.textContent='★ ∞';
+  if(badge && localDB.role==='developer') badge.textContent='★ ∞';
   const store=document.getElementById('focusStoreGrid');
   if(store){
     store.innerHTML=FOCUS_STORE_ITEMS.map(item=>{
@@ -754,7 +845,7 @@ function render3DWorld() {
 
 const baseRecordStars = recordStars;
 recordStars = function(delta,reason){
-  if(localDB.role==='owner'){ 
+  if(localDB.role==='developer'){ 
     localDB.ledger.unshift({delta:0,reason:reason+' (حساب المطور غير محدود)',time:new Date().toLocaleTimeString('ar-IQ')});
     persistLocal(); renderAll(); return;
   }
@@ -860,7 +951,7 @@ async function finishFocusSession() {
     }
   } else {
     reward = Math.max(1, Math.floor(enhancedFocus.studiedSeconds / 3600 * enhancedFocus.rewardRate));
-    if (localDB.role !== 'owner') recordStars(reward, 'إكمال جلسة تركيز دراسية');
+    if (localDB.role !== 'developer') recordStars(reward, 'إكمال جلسة تركيز دراسية');
     setFocusStatus(`أحسنت! اكتملت الجلسة — ${reward} ★`);
   }
   enhancedFocus.sessionId = null;
@@ -878,7 +969,7 @@ async function cancelFocusSession() {
     if (error) { alert(`تعذر إلغاء الجلسة: ${error.message}`); return; }
     fee = Number(data || 0);
     await refreshProfileBalance();
-  } else if (localDB.role !== 'owner') {
+  } else if (localDB.role !== 'developer') {
     fee = Math.min(localDB.stars, enhancedFocus.cancelFee);
     if (fee) recordStars(-fee, 'إلغاء جلسة تركيز');
   }
