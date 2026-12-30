@@ -148,7 +148,7 @@ async function loadProfileFromFirebase(user) {
     snap = await ref.get();
     profile = snap.data() || {};
   }
-  localDB.name = profile.display_name || user.displayName || 'طالب مجرتي';
+  localDB.name = profile.display_name || user.displayName || 'طالب واحد مهني';
   localDB.role = owner ? 'owner' : 'student';
   localDB.dept = profile.department || localDB.dept;
   localDB.stars = Number(profile.stars_balance || 0);
