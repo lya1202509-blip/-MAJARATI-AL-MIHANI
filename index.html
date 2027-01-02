@@ -323,6 +323,53 @@
             <div id="auditLogsList" style="margin-top:10px;"></div>
           </div>
         </div>
+
+        <div id="contentAdminPanel" class="dev-panel hidden">
+          <div class="section-head">
+            <h3>مركز إدارة المحتوى</h3>
+            <span class="pill">Admin · Developer</span>
+          </div>
+          <div class="inner-card" style="margin-bottom:12px">
+            <h4>إضافة سؤال إلى بنك الأسئلة</h4>
+            <div class="grid-2">
+              <select id="adminQSubject"></select>
+              <input id="adminQText" placeholder="نص السؤال" />
+            </div>
+            <div class="grid-2" style="margin-top:8px">
+              <input id="adminOpt0" placeholder="الخيار الأول" />
+              <input id="adminOpt1" placeholder="الخيار الثاني" />
+              <input id="adminOpt2" placeholder="الخيار الثالث" />
+              <input id="adminOpt3" placeholder="الخيار الرابع" />
+            </div>
+            <div class="grid-2" style="margin-top:8px">
+              <select id="adminCorrect">
+                <option value="0">الإجابة الصحيحة: الأول</option>
+                <option value="1">الإجابة الصحيحة: الثاني</option>
+                <option value="2">الإجابة الصحيحة: الثالث</option>
+                <option value="3">الإجابة الصحيحة: الرابع</option>
+              </select>
+              <button class="primary" onclick="adminAddQuestion()">نشر السؤال</button>
+            </div>
+          </div>
+          <div class="inner-card">
+            <h4>إضافة محاضرة أو رابط تعليمي</h4>
+            <input id="adminLectureTitle" placeholder="عنوان المحاضرة" />
+            <div class="grid-2" style="margin-top:8px">
+              <select id="adminLectureSubject"></select>
+              <input id="adminLectureDuration" placeholder="المدة، مثال: 35 دقيقة" />
+            </div>
+            <input id="adminLectureUrl" type="url" placeholder="رابط المحاضرة (اختياري)" style="margin-top:8px" dir="ltr" />
+            <button class="primary" style="margin-top:8px" onclick="adminAddLecture()">نشر المحاضرة</button>
+          </div>
+          <p id="contentAdminStatus" class="muted" role="status"></p>
+          <div id="developerRoleTools" class="inner-card hidden">
+            <h4>إدارة حسابات Admin</h4>
+            <p class="muted">أدخل UID الحساب المستهدف من Firebase Authentication لمنحه صلاحية إدارة المحتوى.</p>
+            <input id="adminTargetUid" placeholder="Firebase User UID" dir="ltr" />
+            <button class="primary" style="margin-top:8px" onclick="developerSetAdminRole()">منح صلاحية Admin</button>
+            <p id="roleAdminStatus" class="muted" role="status"></p>
+          </div>
+        </div>
       </section>
     </main>
 
